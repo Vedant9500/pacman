@@ -150,8 +150,16 @@ static int64_t get_update_timediff(int first_call)
 }
 
 /* refactored from cb_trans_progress */
-static void fill_progress(const int percent, const int proglen)
+static void fill_progress(const int percent_in, const int proglen)
 {
+	/* Download progress is aggregated in the frontend (e.g. the total
+	 * bar sums per-file bytes against the sum of download sizes), and
+	 * that accounting can overshoot the reported total -- a package
+	 * that is re-fetched although already cached contributes its bytes
+	 * to the numerator but nothing to the denominator, and a transfer
+	 * restarted after a failed resume attempt can be counted twice.
+	 * Clamp for display so such overshoot never renders as >100%. */
+	const int percent = percent_in < 0 ? 0 : (percent_in > 100 ? 100 : percent_in);
 	/* 8 = 1 space + 1 [ + 1 ] + 5 for percent */
 	const int hashlen = proglen > 8 ? proglen - 8 : 0;
 	const int hash = percent * hashlen / 100;
@@ -936,8 +944,11 @@ static bool update_bar_stats(struct pacman_progress_bar *bar)
 	last_chunk_rate = (double)last_chunk_amount * 1000 / timediff;
 	/* average rate to reduce jumpiness */
 	bar->rate = (last_chunk_rate + 2 * bar->rate) / 3;
-	if(bar->rate > 0.0) {
+	if(bar->rate > 0.0 && bar->sync_xfered < bar->total_size) {
 		bar->eta = (bar->total_size - bar->sync_xfered) / bar->rate;
+	} else if(bar->rate > 0.0) {
+		/* transferred more than the reported total; no time remaining */
+		bar->eta = 0;
 	} else {
 		bar->eta = UINT_MAX;
 	}
