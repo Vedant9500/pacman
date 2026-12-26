@@ -459,6 +459,11 @@ static int curl_retry_next_server(CURLM *curlm, CURL *curl, struct dload_payload
 
 	fflush(payload->localf);
 
+	/* Report below whether this retry actually resumes. Frontends use
+	 * this to decide whether bytes from the failed attempt stay counted
+	 * in their totals, so it must reflect what happens here rather than
+	 * whether resuming was merely allowed. */
+	bool resumed = false;
 	if(payload->allow_resume && stat(payload->tempfile_name, &st) == 0) {
 		/* a previous partial download exists, resume from end of file. */
 		payload->tempfile_openmode = "ab";
@@ -467,17 +472,20 @@ static int curl_retry_next_server(CURLM *curlm, CURL *curl, struct dload_payload
 				"%s: tempfile found, attempting continuation from %jd bytes\n",
 				payload->remote_name, (intmax_t)st.st_size);
 		payload->initial_size = st.st_size;
+		resumed = true;
 	} else {
 		/* we keep the file for a new retry but remove its data if any */
 		if(ftruncate(fileno(payload->localf), 0)) {
 			RET_ERR(handle, ALPM_ERR_SYSTEM, -1);
 		}
 		fseek(payload->localf, 0, SEEK_SET);
+		payload->initial_size = 0;
+		payload->prevprogress = 0;
 	}
 
 	if(handle->dlcb) {
 		alpm_download_event_retry_t cb_data;
-		cb_data.resume = payload->allow_resume;
+		cb_data.resume = resumed;
 		handle->dlcb(handle->dlcb_ctx, payload->remote_name, ALPM_DOWNLOAD_RETRY, &cb_data);
 	}
 
